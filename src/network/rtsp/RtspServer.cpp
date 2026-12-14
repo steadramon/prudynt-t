@@ -492,17 +492,13 @@ void RtspServer::eventLoop() {
             }
 
             // -- Send subtitle update once per second ------------------
-            if (s->hasSubtitles && s->videoChn >= 0 &&
-                s->videoChn < NUM_VIDEO_CHANNELS &&
-                global_video[s->videoChn] &&
-                global_video[s->videoChn]->imp_encoder &&
-                global_video[s->videoChn]->imp_encoder->osd) {
+            // A video restart frees the OSD while this thread runs, so
+            // read it only through the locked helper.
+            if (s->hasSubtitles) {
                 time_t now = time(nullptr);
                 if (now != s->lastSubtitleSent) {
                     s->lastSubtitleSent = now;
-                    std::string text =
-                        global_video[s->videoChn]->imp_encoder->osd
-                            ->getPlaintextInfo();
+                    std::string text = video_osd_plaintext(s->videoChn);
                     if (!text.empty() && text != s->lastSubtitleText) {
                         s->lastSubtitleText = text;
                         this->sendSubtitleText(*s, text);

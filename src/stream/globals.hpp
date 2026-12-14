@@ -210,6 +210,11 @@ struct video_stream {
   bool active{false};
   IMPEncoder *imp_encoder;
   IMPFramesource *imp_framesource;
+  // The video worker sets and clears imp_encoder under osd_mutex. Threads
+  // other than the worker reach the encoder's OSD only through
+  // video_osd_sei_json() / video_osd_plaintext(), which hold the lock, so a
+  // video restart cannot free the OSD while they use it.
+  std::mutex osd_mutex;
   std::shared_ptr<NaluPool> nalu_pool;
   std::function<void(void)> onDataCallback;
   bool run_for_jpeg; // see comment in audio_stream
@@ -366,6 +371,28 @@ inline void video_consumer_remove(int chn) {
     vs->consumers.store(0);
     vs->hasDataCallback.store(false, std::memory_order_relaxed);
   }
+}
+
+// OSD text for threads other than the channel's video worker (RTSP subtitles,
+// the HTTP SEI endpoints). Empty when the channel has no OSD.
+inline std::string video_osd_sei_json(int chn) {
+  if (chn < 0 || chn >= NUM_VIDEO_CHANNELS || !global_video[chn])
+    return {};
+  auto &vs = global_video[chn];
+  std::lock_guard<std::mutex> lock(vs->osd_mutex);
+  if (!vs->imp_encoder || !vs->imp_encoder->osd)
+    return {};
+  return vs->imp_encoder->osd->getSEIJson();
+}
+
+inline std::string video_osd_plaintext(int chn) {
+  if (chn < 0 || chn >= NUM_VIDEO_CHANNELS || !global_video[chn])
+    return {};
+  auto &vs = global_video[chn];
+  std::lock_guard<std::mutex> lock(vs->osd_mutex);
+  if (!vs->imp_encoder || !vs->imp_encoder->osd)
+    return {};
+  return vs->imp_encoder->osd->getPlaintextInfo();
 }
 
 inline void audio_consumer_add() {

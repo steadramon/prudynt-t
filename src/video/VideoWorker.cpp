@@ -1443,9 +1443,13 @@ void *VideoWorker::thread_entry(void *arg) {
 
   global_video[encChn]->imp_framesource = IMPFramesource::createNew(
       global_video[encChn]->stream, &cfg->sensor, encChn);
-  global_video[encChn]->imp_encoder =
+  IMPEncoder *new_encoder =
       IMPEncoder::createNew(global_video[encChn]->stream, encChn, encChn,
                             encChn, global_video[encChn]->name);
+  {
+    std::lock_guard<std::mutex> lock(global_video[encChn]->osd_mutex);
+    global_video[encChn]->imp_encoder = new_encoder;
+  }
   if (!global_video[encChn]->imp_encoder) {
     LOG_ERROR("Failed to create encoder for stream " << encChn);
     sh->has_started.release();
@@ -1529,9 +1533,17 @@ void *VideoWorker::thread_entry(void *arg) {
     global_video[encChn]->imp_framesource->disable();
 
     if (global_video[encChn]->imp_encoder) {
-      global_video[encChn]->imp_encoder->deinit();
-      delete global_video[encChn]->imp_encoder;
-      global_video[encChn]->imp_encoder = nullptr;
+      // Unpublish first: the RTSP and HTTP threads keep running through a
+      // video restart and may be reading the OSD. Once the lock is taken no
+      // reader is inside, and later ones see nullptr.
+      IMPEncoder *old_encoder;
+      {
+        std::lock_guard<std::mutex> lock(global_video[encChn]->osd_mutex);
+        old_encoder = global_video[encChn]->imp_encoder;
+        global_video[encChn]->imp_encoder = nullptr;
+      }
+      old_encoder->deinit();
+      delete old_encoder;
     }
   }
 
